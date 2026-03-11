@@ -26,17 +26,11 @@ public class ProductStatusUpdateService {
 
     private Flux<Product> updateUpcomingToActive() {
         return productRepository.findByStatusAndScheduleStartAtBefore(DealStatus.UPCOMING, Instant.now())
-                .flatMap(product -> {
-                    product.updateStatus(DealStatus.ACTIVE);
-                    return productRepository.save(product);
-                });
+                .flatMap(product -> productRepository.save(product.updateStatus(DealStatus.ACTIVE)));
     }
 
     private Flux<Product> updateActiveToEnded() {
         return productRepository.findByStatusAndScheduleEndAtBefore(DealStatus.ACTIVE, Instant.now())
-                .flatMap(product -> {
-                    product.updateStatus(DealStatus.ENDED);
-                    return productRepository.save(product);
-                });
+                .flatMap(product -> productRepository.save(product.updateStatus(DealStatus.ENDED)));
     }
 }

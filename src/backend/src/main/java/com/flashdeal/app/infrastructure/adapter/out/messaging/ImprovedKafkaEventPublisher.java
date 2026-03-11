@@ -17,7 +17,7 @@ import java.util.concurrent.CompletableFuture;
 
 import static java.util.Objects.requireNonNull;
 
-@Component
+// @Component 제거: KafkaEventPublisher로 통합됨. 이 클래스는 더 이상 사용하지 않음.
 public class ImprovedKafkaEventPublisher {
 
     private static final Logger logger = LoggerFactory.getLogger(ImprovedKafkaEventPublisher.class);

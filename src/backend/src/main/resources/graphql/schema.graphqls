@@ -23,17 +23,26 @@ type Mutation {
     # Product Mutations
     createProduct(input: CreateProductInput!): Product!
     updateProduct(id: ID!, input: UpdateProductInput!): Product
-    
+
     # Order Mutations
     createOrder(input: CreateOrderInput!): Order!
     cancelOrder(id: ID!, reason: String): Order
     completePayment(id: ID!, transactionId: String!): Order
-    
+
     # Inventory Mutations
     createInventory(input: CreateInventoryInput!): Inventory!
     reserveInventory(input: ReserveInventoryInput!): Boolean!
     confirmInventory(input: ReserveInventoryInput!): Boolean!
     releaseInventory(input: ReserveInventoryInput!): Boolean!
+}
+
+type Subscription {
+    # 상품 상태 실시간 업데이트
+    productStatusChanged(productId: ID!): Product!
+    # 재고 수준 실시간 업데이트
+    inventoryChanged(productId: ID!): Inventory!
+    # 주문 상태 실시간 업데이트
+    orderStatusChanged(orderId: ID!): Order!
 }
 
 # Product Types

@@ -25,6 +25,7 @@ import com.flashdeal.app.domain.order.Recipient;
 import com.flashdeal.app.domain.order.Shipping;
 import com.flashdeal.app.domain.order.Snapshot;
 import com.flashdeal.app.domain.order.UserId;
+import com.flashdeal.app.infrastructure.adapter.out.messaging.KafkaEventPublisher;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -42,14 +43,17 @@ public class OrderService implements
     private final OrderRepository orderRepository;
     private final ProductRepository productRepository;
     private final InventoryRepository inventoryRepository;
+    private final KafkaEventPublisher kafkaEventPublisher;
 
     public OrderService(
             OrderRepository orderRepository,
             ProductRepository productRepository,
-            InventoryRepository inventoryRepository) {
+            InventoryRepository inventoryRepository,
+            KafkaEventPublisher kafkaEventPublisher) {
         this.orderRepository = orderRepository;
         this.productRepository = productRepository;
         this.inventoryRepository = inventoryRepository;
+        this.kafkaEventPublisher = kafkaEventPublisher;
     }
 
     @Override
@@ -73,9 +77,19 @@ public class OrderService implements
                             shipping,
                             command.idempotencyKey());
                     order = order.applyDiscount(command.discount());
+                    final Order finalOrder = order;
 
                     return reserveInventory(command.items())
-                            .then(orderRepository.save(order));
+                            .then(orderRepository.save(finalOrder))
+                            .doOnSuccess(saved -> kafkaEventPublisher.publishOrderCreated(
+                                    saved.orderId(),
+                                    saved.userId().value(),
+                                    saved.getOrderNumber(),
+                                    saved.idempotencyKey()))
+                            .onErrorResume(ex -> {
+                                // 재고 예약 또는 저장 실패 시 보상: order를 FAILED 상태로 기록하지 않고 에러 전파
+                                return Mono.error(ex);
+                            });
                 });
     }
 
@@ -108,13 +122,15 @@ public class OrderService implements
                 dto.street(),
                 dto.city(),
                 dto.postalCode(),
-                dto.country());
+                dto.country(),
+                dto.state(),
+                dto.detailAddress());
 
         return new Shipping(
                 "Standard",
                 recipient,
                 address,
-                dto.detailAddress());
+                null);
     }
 
     private Mono<Void> reserveInventory(List<OrderItemDto> items) {
@@ -124,14 +140,14 @@ public class OrderService implements
                                 new IllegalArgumentException("Inventory not found for product: " + item.productId())))
                         .flatMap(inventory -> {
                             validateInventoryForPurchase(inventory, item.quantity());
-                                                inventory.reserve(item.quantity());
-                            return inventoryRepository.save(inventory);
+                            Inventory updated = inventory.reserve(item.quantity());
+                            return inventoryRepository.save(updated);
                         }))
                 .then();
     }
 
     private void validateInventoryForPurchase(Inventory inventory, Quantity quantity) {
-            if (!inventory.policy().isValidPurchaseQuantity(quantity)) {
+        if (!inventory.policy().isValidPurchaseQuantity(quantity)) {
             throw new IllegalArgumentException("Invalid purchase quantity: " + quantity);
         }
         if (inventory.stock().outOfStock()) {
@@ -176,7 +192,9 @@ public class OrderService implements
                     Order cancelledOrder = order.cancel(reason, cancelledBy);
 
                     return releaseInventory(cancelledOrder.items())
-                            .then(orderRepository.save(cancelledOrder));
+                            .then(orderRepository.save(cancelledOrder))
+                            .doOnSuccess(saved -> kafkaEventPublisher.publishOrderCancelled(
+                                    saved.orderId(), reason, cancelledBy));
                 });
     }
 
@@ -184,8 +202,8 @@ public class OrderService implements
         return Flux.fromIterable(items)
                 .flatMap(item -> inventoryRepository.findByProductId(item.productId())
                         .flatMap(inventory -> {
-                                                inventory.release(item.quantity());
-                            return inventoryRepository.save(inventory);
+                            Inventory updated = inventory.release(item.quantity());
+                            return inventoryRepository.save(updated);
                         }))
                 .then();
     }
@@ -205,7 +223,12 @@ public class OrderService implements
                     Order confirmedOrder = completedOrder.confirm();
 
                     return confirmInventory(confirmedOrder.items())
-                            .then(orderRepository.save(confirmedOrder));
+                            .then(orderRepository.save(confirmedOrder))
+                            .doOnSuccess(saved -> kafkaEventPublisher.publishPaymentCompleted(
+                                    saved.orderId(),
+                                    saved.payment().method(),
+                                    command.transactionId(),
+                                    saved.payment().status().name()));
                 });
     }
 
@@ -213,8 +236,8 @@ public class OrderService implements
         return Flux.fromIterable(items)
                 .flatMap(item -> inventoryRepository.findByProductId(item.productId())
                         .flatMap(inventory -> {
-                                                inventory.confirm(item.quantity());
-                            return inventoryRepository.save(inventory);
+                            Inventory updated = inventory.confirm(item.quantity());
+                            return inventoryRepository.save(updated);
                         }))
                 .then();
     }
