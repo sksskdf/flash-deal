@@ -72,9 +72,8 @@ public class InventoryResolver {
         ReserveInventoryUseCase.ReserveInventoryCommand command = new ReserveInventoryUseCase.ReserveInventoryCommand(
                 new ProductId(input.productId()),
                 input.quantity());
-        return reserveInventoryUseCase.reserve(command)
-                .thenReturn(true)
-                .onErrorReturn(false);
+        // 에러를 전파하여 GraphQLExceptionHandler가 표준 에러 응답으로 변환
+        return reserveInventoryUseCase.reserve(command).thenReturn(true);
     }
 
     @MutationMapping
@@ -82,9 +81,7 @@ public class InventoryResolver {
         ConfirmInventoryUseCase.ConfirmInventoryCommand command = new ConfirmInventoryUseCase.ConfirmInventoryCommand(
                 new ProductId(input.productId()),
                 input.quantity());
-        return confirmInventoryUseCase.confirm(command)
-                .thenReturn(true)
-                .onErrorReturn(false);
+        return confirmInventoryUseCase.confirm(command).thenReturn(true);
     }
 
     @MutationMapping
@@ -92,9 +89,7 @@ public class InventoryResolver {
         ReleaseInventoryUseCase.ReleaseInventoryCommand command = new ReleaseInventoryUseCase.ReleaseInventoryCommand(
                 new ProductId(input.productId()),
                 input.quantity());
-        return releaseInventoryUseCase.release(command)
-                .thenReturn(true)
-                .onErrorReturn(false);
+        return releaseInventoryUseCase.release(command).thenReturn(true);
     }
 
     @SchemaMapping(typeName = "Inventory", field = "inventoryId")

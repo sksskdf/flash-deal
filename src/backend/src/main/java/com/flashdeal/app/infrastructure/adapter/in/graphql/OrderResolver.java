@@ -288,7 +288,7 @@ public class OrderResolver {
 
     @SchemaMapping(typeName = "Address", field = "state")
     public String state(Address address) {
-        return null; // Domain Address에는 state 필드가 없음
+        return address.state();
     }
 
     @SchemaMapping(typeName = "Address", field = "zipCode")
@@ -303,7 +303,7 @@ public class OrderResolver {
 
     @SchemaMapping(typeName = "Address", field = "detailAddress")
     public String detailAddress(Address address) {
-        return null; // Domain Address에는 detailAddress 필드가 없음
+        return address.detailAddress();
     }
 
     public record CreateOrderInput(

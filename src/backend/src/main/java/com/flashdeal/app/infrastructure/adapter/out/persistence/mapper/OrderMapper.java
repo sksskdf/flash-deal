@@ -168,7 +168,9 @@ public class OrderMapper {
                 address.street(),
                 address.city(),
                 address.zipCode(),
-                address.country()
+                address.country(),
+                address.state(),
+                address.detailAddress()
         );
     }
 
@@ -240,7 +242,9 @@ public class OrderMapper {
             document.getAddress().getStreet(),
             document.getAddress().getCity(),
             document.getAddress().getZipCode(),
-            document.getAddress().getCountry()
+            document.getAddress().getCountry(),
+            document.getAddress().getState(),
+            document.getAddress().getDetailAddress()
         );
         return new Shipping(
             document.getMethod(),

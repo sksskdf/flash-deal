@@ -16,6 +16,7 @@ import com.flashdeal.app.domain.inventory.Policy;
 import com.flashdeal.app.domain.inventory.Quantity;
 import com.flashdeal.app.domain.inventory.Stock;
 import com.flashdeal.app.domain.product.ProductId;
+import com.flashdeal.app.infrastructure.adapter.out.cache.RedisCacheAdapter;
 
 import reactor.core.publisher.Mono;
 
@@ -31,9 +32,11 @@ public class InventoryService implements
         ReleaseInventoryUseCase {
 
     private final InventoryRepository inventoryRepository;
+    private final RedisCacheAdapter redisCacheAdapter;
 
-    public InventoryService(InventoryRepository inventoryRepository) {
+    public InventoryService(InventoryRepository inventoryRepository, RedisCacheAdapter redisCacheAdapter) {
         this.inventoryRepository = inventoryRepository;
+        this.redisCacheAdapter = redisCacheAdapter;
     }
 
     @Override
@@ -57,7 +60,10 @@ public class InventoryService implements
                 stock,
                 policy);
 
-        return inventoryRepository.save(inventory);
+        return inventoryRepository.save(inventory)
+                .flatMap(saved -> redisCacheAdapter
+                        .setInventory(saved.productId(), saved.stock().available().value())
+                        .thenReturn(saved));
     }
 
     @Override
@@ -75,13 +81,30 @@ public class InventoryService implements
 
     @Override
     public Mono<Void> reserve(ReserveInventoryCommand command) {
+        String lockId = UUID.randomUUID().toString();
+        String resourceId = command.productId().value();
+
+        return redisCacheAdapter.acquireLock(resourceId, lockId)
+                .flatMap(locked -> {
+                    if (!locked) {
+                        return Mono.error(new IllegalStateException("Could not acquire lock for product: " + resourceId));
+                    }
+                    return redisCacheAdapter.safeDecrementInventory(command.productId(), command.quantity(), lockId)
+                            .onErrorResume(ex -> redisCacheAdapter.releaseLock(resourceId, lockId)
+                                    .then(Mono.error(ex)))
+                            .flatMap(remaining -> persistReserveInventory(command)
+                                    .doFinally(signal -> redisCacheAdapter.releaseLock(resourceId, lockId).subscribe()));
+                });
+    }
+
+    private Mono<Void> persistReserveInventory(ReserveInventoryCommand command) {
         return inventoryRepository.findByProductId(command.productId())
                 .switchIfEmpty(Mono
                         .error(new IllegalArgumentException("Inventory not found for product: " + command.productId())))
                 .flatMap(inventory -> {
                     validateInventoryForReservation(inventory, command.quantity());
-                    inventory.reserve(new Quantity(command.quantity()));
-                    return inventoryRepository.save(inventory);
+                    Inventory updated = inventory.reserve(new Quantity(command.quantity()));
+                    return inventoryRepository.save(updated);
                 })
                 .then();
     }
@@ -103,8 +126,8 @@ public class InventoryService implements
                 .switchIfEmpty(Mono
                         .error(new IllegalArgumentException("Inventory not found for product: " + command.productId())))
                 .flatMap(inventory -> {
-                    inventory.confirm(new Quantity(command.quantity()));
-                    return inventoryRepository.save(inventory);
+                    Inventory updated = inventory.confirm(new Quantity(command.quantity()));
+                    return inventoryRepository.save(updated);
                 })
                 .then();
     }
@@ -115,8 +138,11 @@ public class InventoryService implements
                 .switchIfEmpty(Mono
                         .error(new IllegalArgumentException("Inventory not found for product: " + command.productId())))
                 .flatMap(inventory -> {
-                    inventory.release(new Quantity(command.quantity()));
-                    return inventoryRepository.save(inventory);
+                    Inventory updated = inventory.release(new Quantity(command.quantity()));
+                    return inventoryRepository.save(updated)
+                            .flatMap(saved -> redisCacheAdapter
+                                    .incrementInventory(saved.productId(), command.quantity())
+                                    .thenReturn(saved));
                 })
                 .then();
     }

@@ -1,5 +1,7 @@
-import { createContext, useContext, useState, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { Deal } from './mock-data';
+import { createOrder as apiCreateOrder, CreateOrderInput } from './api/mutations';
+import { getToken, removeToken } from './api/graphql-client';
 
 interface CartItem extends Deal {
   quantity: number;
@@ -19,6 +21,17 @@ interface Order {
   createdAt: Date;
 }
 
+export interface ShippingInfo {
+  recipientName: string;
+  phone: string;
+  street: string;
+  city: string;
+  state?: string;
+  zipCode: string;
+  country: string;
+  detailAddress?: string;
+}
+
 interface AppContextType {
   user: User | null;
   login: (email: string, password: string) => void;
@@ -29,7 +42,7 @@ interface AppContextType {
   removeFromCart: (dealId: string) => void;
   clearCart: () => void;
   orders: Order[];
-  placeOrder: (items: CartItem[]) => Order;
+  placeOrder: (items: CartItem[], shippingInfo: ShippingInfo) => Promise<Order>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -39,27 +52,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
 
-  const login = (email: string, password: string) => {
-    // Mock login
-    setUser({
-      id: '1',
-      name: 'John Doe',
-      email,
-    });
+  useEffect(() => {
+    const token = getToken();
+    const savedUser = localStorage.getItem('flashdeal_user');
+    if (token && savedUser) {
+      setUser(JSON.parse(savedUser));
+    }
+  }, []);
+
+  const login = (email: string, _password: string) => {
+    // TODO: 실제 인증 API 연동 시 JWT 발급 처리
+    const mockUser = { id: crypto.randomUUID(), name: email.split('@')[0], email };
+    setUser(mockUser);
+    localStorage.setItem('flashdeal_user', JSON.stringify(mockUser));
   };
 
   const logout = () => {
     setUser(null);
     setCart([]);
+    removeToken();
+    localStorage.removeItem('flashdeal_user');
   };
 
-  const signup = (name: string, email: string, password: string) => {
-    // Mock signup
-    setUser({
-      id: '1',
-      name,
-      email,
-    });
+  const signup = (name: string, email: string, _password: string) => {
+    // TODO: 실제 회원가입 API 연동
+    const mockUser = { id: crypto.randomUUID(), name, email };
+    setUser(mockUser);
+    localStorage.setItem('flashdeal_user', JSON.stringify(mockUser));
   };
 
   const addToCart = (deal: Deal) => {
@@ -82,25 +101,52 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setCart([]);
   };
 
-  const placeOrder = (items: CartItem[]): Order => {
+  const placeOrder = async (items: CartItem[], shippingInfo: ShippingInfo): Promise<Order> => {
     const total = items.reduce((sum, item) => sum + item.price.sale * item.quantity, 0);
-    const order: Order = {
-      id: `order-${Date.now()}`,
-      items,
-      total,
-      status: 'processing',
-      createdAt: new Date(),
-    };
-    
-    // Simulate order processing
-    setTimeout(() => {
-      setOrders(prev => 
-        prev.map(o => o.id === order.id ? { ...o, status: 'confirmed' as const } : o)
-      );
-    }, 2000);
+    const idempotencyKey = crypto.randomUUID();
 
-    setOrders(prev => [...prev, order]);
-    return order;
+    const input: CreateOrderInput = {
+      userId: user?.id ?? 'guest',
+      items: items.map(item => ({ productId: item.id, quantity: item.quantity })),
+      shipping: {
+        method: 'Standard',
+        recipient: { name: shippingInfo.recipientName, phone: shippingInfo.phone },
+        address: {
+          street: shippingInfo.street,
+          city: shippingInfo.city,
+          state: shippingInfo.state,
+          zipCode: shippingInfo.zipCode,
+          country: shippingInfo.country,
+          detailAddress: shippingInfo.detailAddress,
+        },
+      },
+      idempotencyKey,
+      discount: 0,
+    };
+
+    try {
+      const result = await apiCreateOrder(input) as { createOrder: { orderId: string } };
+      const order: Order = {
+        id: result.createOrder.orderId,
+        items,
+        total,
+        status: 'processing',
+        createdAt: new Date(),
+      };
+      setOrders(prev => [...prev, order]);
+      clearCart();
+      return order;
+    } catch (error) {
+      const fallbackOrder: Order = {
+        id: idempotencyKey,
+        items,
+        total,
+        status: 'failed',
+        createdAt: new Date(),
+      };
+      setOrders(prev => [...prev, fallbackOrder]);
+      throw error;
+    }
   };
 
   return (

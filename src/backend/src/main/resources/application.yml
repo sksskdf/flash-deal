@@ -52,6 +52,11 @@ spring:
       retries: 3
       enable-idempotence: true
 
+app:
+  jwt:
+    secret: flashdeal-secret-key-must-be-at-least-256-bits-long-for-hs256
+    expiration-ms: 86400000  # 24시간
+
 logging:
   level:
     root: INFO
